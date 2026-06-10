@@ -9,6 +9,7 @@ export const mockInterviewers: Interviewer[] = [
     description: "循循善诱，注重候选人的思考过程，会给出提示和引导。",
     unlocked: true,
     style: "friendly",
+    unlockCondition: "初始解锁",
   },
   {
     id: "int-2",
@@ -16,8 +17,9 @@ export const mockInterviewers: Interviewer[] = [
     personality: "严格型",
     avatar: "👩‍💻",
     description: "注重细节和逻辑，会深挖技术原理，要求答案精准。",
-    unlocked: true,
+    unlocked: false,
     style: "strict",
+    unlockCondition: "完成3场面试后解锁",
   },
   {
     id: "int-3",
@@ -27,6 +29,7 @@ export const mockInterviewers: Interviewer[] = [
     description: "技术深度控，关注系统设计和编码能力，喜欢算法挑战。",
     unlocked: false,
     style: "technical",
+    unlockCondition: "完成5场面试后解锁",
   },
   {
     id: "int-4",
@@ -36,6 +39,7 @@ export const mockInterviewers: Interviewer[] = [
     description: "制造高压氛围，连续追问，测试候选人的抗压能力。",
     unlocked: false,
     style: "stress",
+    unlockCondition: "完成任意追问关卡后解锁",
   },
 ];
 
@@ -241,9 +245,8 @@ export const mockAchievements: Achievement[] = [
     name: "初出茅庐",
     description: "完成第一次模拟面试",
     icon: "🎯",
-    unlocked: true,
-    unlockedAt: "2026-06-08",
-    progress: 1,
+    unlocked: false,
+    progress: 0,
     target: 1,
   },
   {
@@ -252,7 +255,7 @@ export const mockAchievements: Achievement[] = [
     description: "累计完成10次模拟面试",
     icon: "💪",
     unlocked: false,
-    progress: 3,
+    progress: 0,
     target: 10,
   },
   {
@@ -260,9 +263,8 @@ export const mockAchievements: Achievement[] = [
     name: "关键词达人",
     description: "单题命中5个以上关键词",
     icon: "🔑",
-    unlocked: true,
-    unlockedAt: "2026-06-09",
-    progress: 5,
+    unlocked: false,
+    progress: 0,
     target: 5,
   },
   {
@@ -271,7 +273,7 @@ export const mockAchievements: Achievement[] = [
     description: "连续3次表达评分超过90分",
     icon: "🎤",
     unlocked: false,
-    progress: 1,
+    progress: 0,
     target: 3,
   },
   {
@@ -289,7 +291,7 @@ export const mockAchievements: Achievement[] = [
     description: "收藏20道优秀题目或答案",
     icon: "⭐",
     unlocked: false,
-    progress: 5,
+    progress: 0,
     target: 20,
   },
   {
@@ -298,7 +300,7 @@ export const mockAchievements: Achievement[] = [
     description: "连续7天完成每日训练",
     icon: "📅",
     unlocked: false,
-    progress: 3,
+    progress: 0,
     target: 7,
   },
   {
@@ -307,7 +309,7 @@ export const mockAchievements: Achievement[] = [
     description: "完成4个不同行业岗位的面试练习",
     icon: "🏆",
     unlocked: false,
-    progress: 2,
+    progress: 0,
     target: 4,
   },
 ];

@@ -18,6 +18,7 @@ export interface Interviewer {
   description: string;
   unlocked: boolean;
   style: "friendly" | "strict" | "technical" | "stress";
+  unlockCondition?: string;
 }
 
 export interface Job {
@@ -79,7 +80,10 @@ export interface Session {
   endTime?: string;
   totalScore: number;
   answers: Answer[];
+  followUpAnswers: Answer[];
   scoreHistory: { round: number; score: number }[];
+  source: "normal" | "warehouse-practice";
+  sourceQuestionId?: string;
 }
 
 export interface Achievement {

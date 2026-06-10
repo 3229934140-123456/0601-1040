@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Mic, MicOff, Lightbulb, Play, SkipForward, Volume2, Clock, AlertCircle } from "lucide-react";
 import NeonCard from "@/components/NeonCard";
 import NeonButton from "@/components/NeonButton";
@@ -17,6 +17,8 @@ import type { Answer, Session } from "@/types";
 export default function Interview() {
   const navigate = useNavigate();
   const { jobId = "job-1" } = useParams();
+  const [searchParams] = useSearchParams();
+  const practiceQuestionId = searchParams.get("practice");
   const {
     currentJob,
     setCurrentJob,
@@ -37,10 +39,19 @@ export default function Interview() {
 
   const sessionIdRef = useRef(generateId("sess"));
   const scoreHistoryRef = useRef<{ round: number; score: number }[]>([]);
+  const sourceRef = useRef<Session["source"]>(practiceQuestionId ? "warehouse-practice" : "normal");
 
   const job = currentJob || mockJobs.find((j) => j.id === jobId) || mockJobs[0];
   const jobQuestions = mockQuestions.filter((q) => q.jobId === job?.id).slice(0, 5);
-  const questions = jobQuestions.length > 0 ? shuffleArray(jobQuestions) : shuffleArray(mockQuestions.slice(0, 5));
+  const baseQuestions = jobQuestions.length > 0 ? shuffleArray(jobQuestions) : shuffleArray(mockQuestions.slice(0, 5));
+
+  const questions = useMemo(() => {
+    if (!practiceQuestionId) return baseQuestions;
+    const targetQ = mockQuestions.find((q) => q.id === practiceQuestionId);
+    if (!targetQ) return baseQuestions;
+    const filtered = baseQuestions.filter((q) => q.id !== targetQ.id);
+    return [targetQ, ...filtered].slice(0, 5);
+  }, [practiceQuestionId, baseQuestions]);
 
   const [currentQ, setCurrentQ] = useState<typeof questions[0]>(questions[0]);
   const [hitKeywords, setHitKeywords] = useState<string[]>([]);
@@ -129,12 +140,19 @@ export default function Interview() {
     const logicScore = 60 + Math.floor(Math.random() * 35);
     const expressionScore = 60 + Math.floor(Math.random() * 35);
     const contentScore = 60 + Math.floor((finalKeywords.length / Math.max(currentQ.keywords.length, 1)) * 40);
-    const totalScore = Math.round((logicScore + expressionScore + expressionScore + contentScore) / 3);
+    const totalScore = calculateScore({ logicScore, expressionScore, contentScore });
 
     scoreHistoryRef.current.push({
       round: questionIndex + 1,
       score: totalScore,
     });
+
+    if (finalKeywords.length >= 5) {
+      incrementAchievementProgress("ach-3", finalKeywords.length >= 5 ? 5 : finalKeywords.length);
+    }
+    if (expressionScore >= 90) {
+      incrementAchievementProgress("ach-4");
+    }
 
     const answerContent = saveAnswers
       ? userAnswer ||
@@ -214,7 +232,10 @@ export default function Interview() {
         endTime: new Date().toISOString(),
         totalScore,
         answers: currentAnswers,
+        followUpAnswers: [],
         scoreHistory: scoreHistoryRef.current,
+        source: sourceRef.current,
+        sourceQuestionId: practiceQuestionId || undefined,
       };
 
       addSession(session);
@@ -223,11 +244,8 @@ export default function Interview() {
       setQuestionIndex(0);
       setPhase("idle");
 
+      incrementAchievementProgress("ach-1");
       incrementAchievementProgress("ach-2");
-      incrementAchievementProgress("ach-3");
-      if (totalScore >= 80) {
-        incrementAchievementProgress("ach-4");
-      }
 
       navigate("/followup");
     }

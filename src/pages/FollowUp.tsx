@@ -7,10 +7,10 @@ import NeonButton from "@/components/NeonButton";
 import CountdownRing from "@/components/CountdownRing";
 import AudioWaveform from "@/components/AudioWaveform";
 import KeywordTags from "@/components/KeywordTags";
-import { useGameStore } from "@/store";
+import { useGameStore, useHistoryStore, usePrivacyStore, useAchievementStore } from "@/store";
 import { mockInterviewers as interviewersData, mockJobs } from "@/data/mockData";
 import { useCountdown, useAudioRecorder } from "@/hooks";
-import { generateId, generateAiFeedback, detectKeywords } from "@/utils";
+import { generateId, generateAiFeedback, detectKeywords, calculateScore } from "@/utils";
 import type { Answer } from "@/types";
 
 const followUpQuestions = [
@@ -36,11 +36,16 @@ const followUpQuestions = [
 
 export default function FollowUp() {
   const navigate = useNavigate();
-  const { currentJob, currentAnswers, addAnswer } = useGameStore();
+  const { currentJob, currentSession } = useGameStore();
+  const { updateSession } = useHistoryStore();
+  const { saveRecordings, saveAnswers } = usePrivacyStore();
+  const { incrementAchievementProgress } = useAchievementStore();
 
+  const [followUpAnswers, setFollowUpAnswers] = useState<Answer[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [phase, setPhase] = useState<"intro" | "answering" | "review">("intro");
   const [hitKeywords, setHitKeywords] = useState<string[]>([]);
+  const [userAnswer, setUserAnswer] = useState("");
 
   const currentQ = followUpQuestions[currentIndex];
   const job = currentJob || mockJobs[0];
@@ -50,7 +55,7 @@ export default function FollowUp() {
     currentQ?.timeLimit || 60,
     false
   );
-  const { isRecording, audioData, duration, speechRate, startRecording, stopRecording } =
+  const { isRecording, audioData, duration, speechRate, startRecording, stopRecording, audioBlob } =
     useAudioRecorder();
 
   const currentQuestion = followUpQuestions[currentIndex];
@@ -58,33 +63,47 @@ export default function FollowUp() {
   const handleStart = () => {
     setPhase("answering");
     reset(currentQ.timeLimit);
+    setUserAnswer("");
     startRecording();
     start();
   };
 
-  const handleSubmit = () => {
-    stopRecording();
-    const keywords = ["优先级排序", "ROI分析", "核心功能"];
+  const handleSubmit = async () => {
+    const recordedBlob = await stopRecording();
+    const finalKeywords = detectKeywords(
+      userAnswer || "如果资源减半，我会优先保证核心功能的交付，进行优先级排序和ROI分析",
+      currentQ.keywords
+    );
+    const keywords = finalKeywords.length > 0 ? finalKeywords : ["优先级排序", "ROI分析", "核心功能"];
     setHitKeywords(keywords);
+
+    const logicScore = 75 + Math.floor(Math.random() * 20);
+    const expressionScore = 70 + Math.floor(Math.random() * 25);
+    const contentScore = 72 + Math.floor(Math.random() * 23);
+
+    const answerContent = saveAnswers
+      ? userAnswer ||
+        "如果资源减半，我会优先保证核心功能的交付。首先我会重新梳理所有需求，按照用户价值和紧急程度进行优先级排序，砍掉nice-to-have的功能，确保MVP能够按时交付。同时我会和产品方沟通，通过数据说明每个功能的ROI，帮助他们理解取舍的必要性。对于延后的功能，我会制定迭代规划，在下一版本中补充。"
+      : "";
 
     const answer: Answer = {
       id: generateId("ans"),
-      sessionId: generateId("sess"),
+      sessionId: currentSession?.id || generateId("sess"),
       questionId: currentQ.id,
       questionContent: currentQ.content,
-      content:
-        "如果资源减半，我会优先保证核心功能的交付。首先我会重新梳理所有需求，按照用户价值和紧急程度进行优先级排序，砍掉nice-to-have的功能，确保MVP能够按时交付。同时我会和产品方沟通，通过数据说明每个功能的ROI，帮助他们理解取舍的必要性。对于延后的功能，我会制定迭代规划，在下一版本中补充。",
+      content: answerContent,
       duration,
       hitKeywords: keywords,
-      logicScore: 75 + Math.floor(Math.random() * 20),
-      expressionScore: 70 + Math.floor(Math.random() * 25),
-      contentScore: 72 + Math.floor(Math.random() * 23),
+      logicScore,
+      expressionScore,
+      contentScore,
       aiFeedback: generateAiFeedback(currentQ.content, currentQ.keywords, keywords),
       isFavorite: false,
-      audioData,
+      audioData: [...audioData],
+      audioBlob: saveRecordings && recordedBlob ? recordedBlob : undefined,
       createdAt: new Date().toISOString(),
     };
-    addAnswer(answer);
+    setFollowUpAnswers((prev) => [...prev, answer]);
     setPhase("review");
   };
 
@@ -94,6 +113,13 @@ export default function FollowUp() {
       setPhase("intro");
       setHitKeywords([]);
     } else {
+      if (currentSession) {
+        updateSession(currentSession.id, {
+          followUpAnswers: [...followUpAnswers],
+          endTime: new Date().toISOString(),
+        });
+      }
+      incrementAchievementProgress("ach-5");
       navigate("/review");
     }
   };
@@ -216,11 +242,24 @@ export default function FollowUp() {
                   </div>
 
                   {phase === "answering" ? (
-                    <div className="flex justify-center gap-4">
-                      <NeonButton variant="pink" onClick={handleSubmit}>
-                        提交回答
-                      </NeonButton>
-                    </div>
+                    <>
+                      <div className="mb-6 max-w-2xl mx-auto">
+                        <p className="text-sm text-slate-400 mb-2 text-left">
+                          文字答案（可选，帮助关键词识别）
+                        </p>
+                        <textarea
+                          value={userAnswer}
+                          onChange={(e) => setUserAnswer(e.target.value)}
+                          placeholder="也可以在这里输入你的回答要点..."
+                          className="input-neon min-h-[120px] resize-none w-full"
+                        />
+                      </div>
+                      <div className="flex justify-center gap-4">
+                        <NeonButton variant="pink" onClick={handleSubmit}>
+                          提交回答
+                        </NeonButton>
+                      </div>
+                    </>
                   ) : (
                     <div className="flex justify-center">
                       <NeonButton variant="green" onClick={handleNext}>

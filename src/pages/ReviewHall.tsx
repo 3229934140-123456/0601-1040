@@ -20,6 +20,10 @@ import {
   User,
   MicOff,
   Lock,
+  BookOpen,
+  Briefcase,
+  Zap,
+  FileText,
 } from "lucide-react";
 import {
   Radar,
@@ -84,8 +88,11 @@ export default function ReviewHall() {
   }, [currentSession]);
 
   useEffect(() => {
-    if (activeSession && activeSession.answers.length > 0 && !selectedAnswer) {
-      setSelectedAnswer(activeSession.answers[0]);
+    if (activeSession && !selectedAnswer) {
+      const firstAnswer = (activeSession.answers?.[0]) || (activeSession.followUpAnswers?.[0]) || null;
+      if (firstAnswer) {
+        setSelectedAnswer(firstAnswer);
+      }
     }
   }, [activeSession]);
 
@@ -101,7 +108,9 @@ export default function ReviewHall() {
     };
   }, []);
 
-  const answers = activeSession?.answers || [];
+  const mainAnswers = activeSession?.answers || [];
+  const followUpAnswers = activeSession?.followUpAnswers || [];
+  const answers = [...mainAnswers, ...followUpAnswers];
   const currentDisplay = selectedAnswer;
   const hasData = answers.length > 0;
 
@@ -120,12 +129,25 @@ export default function ReviewHall() {
             0
           ) / answers.length
         ), fullMark: 100 },
-        { subject: "应变能力", A: 75 + Math.floor(Math.random() * 10), fullMark: 100 },
-        { subject: "专业度", A: 78 + Math.floor(Math.random() * 8), fullMark: 100 },
+        { subject: "应变能力", A: followUpAnswers.length > 0
+          ? Math.round(followUpAnswers.reduce((s, a) => s + calculateScore(a), 0) / followUpAnswers.length)
+          : 0, fullMark: 100 },
+        { subject: "专业度", A: Math.round(mainAnswers.reduce((s, a) => s + a.contentScore, 0) / Math.max(mainAnswers.length, 1)), fullMark: 100 },
       ]
     : [];
 
-  const scoreHistory = activeSession?.scoreHistory || [];
+  const chartData = [
+    ...mainAnswers.map((a, i) => ({
+      round: `M${i + 1}`,
+      score: calculateScore(a),
+      type: "主面试",
+    })),
+    ...followUpAnswers.map((a, i) => ({
+      round: `F${i + 1}`,
+      score: calculateScore(a),
+      type: "追问",
+    })),
+  ];
 
   const isFavorited = currentDisplay ? favorites.some((f) => f.id === currentDisplay.id) : false;
 
@@ -133,7 +155,7 @@ export default function ReviewHall() {
     if (currentDisplay) {
       toggleFavorite(currentDisplay);
       if (!isFavorited) {
-        incrementAchievementProgress("ach-5");
+        incrementAchievementProgress("ach-6");
       }
     }
   };
@@ -192,6 +214,7 @@ export default function ReviewHall() {
 
   const downloadReport = (format: "json" | "txt") => {
     const todayTraining = getTodayTraining();
+    const exportAnswers = saveAnswers ? answers : mainAnswers;
 
     const baseReport = {
       generatedAt: new Date().toISOString(),
@@ -201,16 +224,18 @@ export default function ReviewHall() {
             interviewerName: activeSession.interviewerName,
             startTime: activeSession.startTime,
             endTime: activeSession.endTime,
+            source: activeSession.source,
           }
         : null,
       summary: {
-        totalQuestions: answers.length,
+        totalQuestions: exportAnswers.length,
+        followUpQuestions: saveAnswers ? followUpAnswers.length : 0,
         averageScore: Math.round(avgScore),
         streakDays: streak,
         todayProgress: todayTraining?.questionsCount || 0,
         todayTarget: todayTraining?.targetCount || 3,
       },
-      answers: answers.map((a) => ({
+      answers: exportAnswers.map((a) => ({
         question: a.questionContent,
         scores: {
           logic: a.logicScore,
@@ -219,8 +244,8 @@ export default function ReviewHall() {
           overall: calculateScore(a),
         },
         keywords: a.hitKeywords,
-        feedback: a.aiFeedback,
         ...(saveAnswers && {
+          feedback: a.aiFeedback,
           answer: a.content,
           improvedAnswer: a.improvedAnswer,
         }),
@@ -243,14 +268,15 @@ export default function ReviewHall() {
       content = `
 面试练习报告
 生成时间：${new Date().toLocaleString()}
-${activeSession ? `\n岗位：${activeSession.jobTitle}\n面试官：${activeSession.interviewerName}\n` : ""}
+${activeSession ? `\n岗位：${activeSession.jobTitle}\n面试官：${activeSession.interviewerName}\n来源：${activeSession.source === "warehouse-practice" ? "题库练习" : "岗位闯关"}\n` : ""}
 === 总体评估 ===
-总答题数：${answers.length}
+总答题数：${exportAnswers.length}
+${saveAnswers ? `追问题数：${followUpAnswers.length}\n` : ""}
 平均得分：${Math.round(avgScore)}分
 连续打卡：${streak}天
 今日进度：${todayTraining?.questionsCount || 0}/${todayTraining?.targetCount || 3}题
 
-${answers
+${exportAnswers
   .map(
     (a, i) => `
 --- 第 ${i + 1} 题 ---
@@ -260,13 +286,12 @@ ${answers
 
 命中关键词：${a.hitKeywords.join("、")}
 
-AI点评：${a.aiFeedback}
-
-${saveAnswers ? `你的回答：\n${a.content}\n` : "[文字答案已隐藏，可在隐私设置中开启]"}
+${saveAnswers ? `AI点评：${a.aiFeedback}\n` : ""}
+${saveAnswers ? `你的回答：\n${a.content}\n` : "[隐私模式：仅保留题目、分数和关键词摘要]"}
 
 ${saveAnswers && a.improvedAnswer ? `AI优化答案：\n${a.improvedAnswer}\n` : ""}
 
-${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration(a.duration)}]\n` : "[录音未保存，可在隐私设置中开启]\n"}
+${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration(a.duration)}]\n` : saveRecordings ? "[录音未保存]\n" : ""}
 `
   )
   .join("\n")}
@@ -313,29 +338,40 @@ ${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration
                   历史场次 ({allSessions.length})
                 </h3>
                 <div className="space-y-3">
-                  {allSessions.map((session) => (
-                    <motion.button
-                      key={session.id}
-                      whileHover={{ x: 4 }}
-                      onClick={() => setSelectedSession(session)}
-                      className="w-full text-left p-4 rounded-xl bg-slate-800/50 border-2 border-transparent hover:border-neon-purple transition-all"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="font-bold text-white">{session.jobTitle}</p>
-                          <p className="text-sm text-slate-400">
-                            面试官：{session.interviewerName} · {session.answers.length}道题
-                          </p>
+                  {allSessions.map((session) => {
+                    const sMain = session.answers?.length || 0;
+                    const sFollow = session.followUpAnswers?.length || 0;
+                    return (
+                      <motion.button
+                        key={session.id}
+                        whileHover={{ x: 4 }}
+                        onClick={() => setSelectedSession(session)}
+                        className="w-full text-left p-4 rounded-xl bg-slate-800/50 border-2 border-transparent hover:border-neon-purple transition-all"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <p className="font-bold text-white">{session.jobTitle}</p>
+                              {session.source === "warehouse-practice" ? (
+                                <span className="chip-amber text-xs">题库练习</span>
+                              ) : (
+                                <span className="chip-green text-xs">岗位闯关</span>
+                              )}
+                            </div>
+                            <p className="text-sm text-slate-400">
+                              面试官：{session.interviewerName} · 主{sMain} + 追问{sFollow}道
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-2xl font-bold text-neon-amber">{session.totalScore}分</p>
+                            <p className="text-xs text-slate-500">
+                              {new Date(session.startTime).toLocaleString()}
+                            </p>
+                          </div>
                         </div>
-                        <div className="text-right">
-                          <p className="text-2xl font-bold text-neon-amber">{session.totalScore}分</p>
-                          <p className="text-xs text-slate-500">
-                            {new Date(session.startTime).toLocaleString()}
-                          </p>
-                        </div>
-                      </div>
-                    </motion.button>
-                  ))}
+                      </motion.button>
+                    );
+                  })}
                 </div>
               </NeonCard>
             </motion.div>
@@ -375,13 +411,24 @@ ${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration
             </h1>
             <p className="text-slate-400">回顾每一次作答，发现进步空间</p>
             {activeSession && (
-              <div className="mt-2 flex items-center gap-4 text-sm">
+              <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
+                {activeSession.source === "warehouse-practice" ? (
+                  <span className="chip-amber flex items-center gap-1">
+                    <BookOpen className="w-3 h-3" />
+                    题库练习
+                  </span>
+                ) : (
+                  <span className="chip-green flex items-center gap-1">
+                    <Target className="w-3 h-3" />
+                    岗位闯关
+                  </span>
+                )}
                 <span className="flex items-center gap-1 text-slate-400">
                   <User className="w-3 h-3" />
                   {activeSession.interviewerAvatar} {activeSession.interviewerName}
                 </span>
                 <span className="flex items-center gap-1 text-slate-400">
-                  <Target className="w-3 h-3" />
+                  <Briefcase className="w-3 h-3" />
                   {activeSession.jobTitle}
                 </span>
                 <span className="flex items-center gap-1 text-slate-400">
@@ -467,7 +514,7 @@ ${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration
               </h3>
               <div className="h-48">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={scoreHistory.length > 0 ? scoreHistory : [{ round: 1, score: Math.round(avgScore) }]}>
+                  <LineChart data={chartData.length > 0 ? chartData : [{ round: "1", score: Math.round(avgScore) }]}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
                     <XAxis dataKey="round" tick={{ fill: "#94A3B8", fontSize: 12 }} label={{ value: "轮次", position: "insideBottom", offset: -5, fill: "#64748B" }} />
                     <YAxis domain={[0, 100]} tick={{ fill: "#94A3B8", fontSize: 12 }} />
@@ -496,44 +543,107 @@ ${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration
 
           <div>
             <NeonCard color="amber" className="h-full max-h-[calc(100vh-200px)] overflow-hidden flex flex-col">
-              <h3 className="font-bold text-white mb-4 flex-shrink-0">答题记录</h3>
-              <div className="space-y-3 overflow-y-auto flex-1 pr-2">
-                {answers.map((answer, i) => (
-                  <motion.button
-                    key={answer.id}
-                    whileHover={{ x: 4 }}
-                    onClick={() => handleSelectAnswer(answer)}
-                    className={`w-full text-left p-4 rounded-xl transition-all ${
-                      selectedAnswer?.id === answer.id
-                        ? "bg-neon-amber/10 border-2 border-neon-amber"
-                        : "bg-slate-800/50 border-2 border-transparent hover:border-slate-600"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm text-white line-clamp-2 flex-1">
-                        <span className="text-neon-amber font-mono mr-2">#{i + 1}</span>
-                        {answer.questionContent}
-                      </p>
-                      {favorites.some((f) => f.id === answer.id) && (
-                        <Star className="w-4 h-4 text-neon-amber flex-shrink-0" fill="#F59E0B" />
-                      )}
+              <h3 className="font-bold text-white mb-4 flex-shrink-0 flex items-center gap-2">
+                <FileText className="w-5 h-5 text-neon-amber" />
+                答题记录
+                <span className="text-xs text-slate-400 font-normal ml-auto">
+                  主{mainAnswers.length} + 追问{followUpAnswers.length}
+                </span>
+              </h3>
+              <div className="space-y-4 overflow-y-auto flex-1 pr-2">
+                {mainAnswers.length > 0 && (
+                  <div>
+                    <p className="text-xs text-slate-400 mb-2 flex items-center gap-1 sticky top-0 bg-slate-900/90 backdrop-blur-sm py-1">
+                      <Target className="w-3 h-3 text-neon-green" />
+                      主面试 ({mainAnswers.length}题)
+                    </p>
+                    <div className="space-y-2">
+                      {mainAnswers.map((answer, i) => (
+                        <motion.button
+                          key={answer.id}
+                          whileHover={{ x: 4 }}
+                          onClick={() => handleSelectAnswer(answer)}
+                          className={`w-full text-left p-3 rounded-xl transition-all ${
+                            selectedAnswer?.id === answer.id
+                              ? "bg-neon-amber/10 border-2 border-neon-amber"
+                              : "bg-slate-800/50 border-2 border-transparent hover:border-slate-600"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm text-white line-clamp-2 flex-1">
+                              <span className="text-neon-green font-mono mr-2 text-xs">M{i + 1}</span>
+                              {answer.questionContent}
+                            </p>
+                            {favorites.some((f) => f.id === answer.id) && (
+                              <Star className="w-4 h-4 text-neon-amber flex-shrink-0" fill="#F59E0B" />
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3 mt-2">
+                            <span className="text-xs text-slate-500">
+                              {formatDuration(answer.duration)}
+                            </span>
+                            <span className="text-xs text-neon-green font-mono">
+                              {calculateScore(answer)}分
+                            </span>
+                            {saveRecordings && answer.audioBlob && (
+                              <span className="text-xs text-neon-cyan flex items-center gap-1">
+                                <Volume2 className="w-3 h-3" />
+                                录音
+                              </span>
+                            )}
+                          </div>
+                        </motion.button>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-3 mt-2">
-                      <span className="text-xs text-slate-500">
-                        {formatDuration(answer.duration)}
-                      </span>
-                      <span className="text-xs text-neon-green font-mono">
-                        {calculateScore(answer)}分
-                      </span>
-                      {saveRecordings && answer.audioBlob && (
-                        <span className="text-xs text-neon-cyan flex items-center gap-1">
-                          <Volume2 className="w-3 h-3" />
-                          录音
-                        </span>
-                      )}
+                  </div>
+                )}
+
+                {followUpAnswers.length > 0 && (
+                  <div>
+                    <p className="text-xs text-slate-400 mb-2 flex items-center gap-1 sticky top-0 bg-slate-900/90 backdrop-blur-sm py-1">
+                      <Zap className="w-3 h-3 text-neon-pink" />
+                      追问关卡 ({followUpAnswers.length}题)
+                    </p>
+                    <div className="space-y-2">
+                      {followUpAnswers.map((answer, i) => (
+                        <motion.button
+                          key={answer.id}
+                          whileHover={{ x: 4 }}
+                          onClick={() => handleSelectAnswer(answer)}
+                          className={`w-full text-left p-3 rounded-xl transition-all ${
+                            selectedAnswer?.id === answer.id
+                              ? "bg-neon-pink/10 border-2 border-neon-pink"
+                              : "bg-slate-800/50 border-2 border-transparent hover:border-slate-600"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm text-white line-clamp-2 flex-1">
+                              <span className="text-neon-pink font-mono mr-2 text-xs">F{i + 1}</span>
+                              {answer.questionContent}
+                            </p>
+                            {favorites.some((f) => f.id === answer.id) && (
+                              <Star className="w-4 h-4 text-neon-amber flex-shrink-0" fill="#F59E0B" />
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3 mt-2">
+                            <span className="text-xs text-slate-500">
+                              {formatDuration(answer.duration)}
+                            </span>
+                            <span className="text-xs text-neon-pink font-mono">
+                              {calculateScore(answer)}分
+                            </span>
+                            {saveRecordings && answer.audioBlob && (
+                              <span className="text-xs text-neon-cyan flex items-center gap-1">
+                                <Volume2 className="w-3 h-3" />
+                                录音
+                              </span>
+                            )}
+                          </div>
+                        </motion.button>
+                      ))}
                     </div>
-                  </motion.button>
-                ))}
+                  </div>
+                )}
               </div>
             </NeonCard>
           </div>
@@ -735,46 +845,58 @@ ${saveRecordings && a.audioBlob ? `[录音回放可用，时长 ${formatDuration
           </div>
         ) : (
           <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-2">
-            {allSessions.map((session) => (
-              <motion.button
-                key={session.id}
-                whileHover={{ x: 4 }}
-                onClick={() => {
-                  setSelectedSession(session);
-                  setSelectedAnswer(session.answers[0] || null);
-                  setShowHistoryModal(false);
-                  setShowImproved(false);
-                  setIsPlaying(false);
-                  setPlayProgress(0);
-                }}
-                className={`w-full text-left p-4 rounded-xl transition-all ${
-                  selectedSession?.id === session.id
-                    ? "bg-neon-purple/10 border-2 border-neon-purple"
-                    : "bg-slate-800/50 border-2 border-transparent hover:border-slate-600"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="text-2xl">{session.interviewerAvatar}</div>
-                    <div>
-                      <p className="font-bold text-white">{session.jobTitle}</p>
-                      <p className="text-sm text-slate-400">
-                        {session.interviewerName} · {session.answers.length}道题
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {new Date(session.startTime).toLocaleString()}
-                      </p>
+            {allSessions.map((session) => {
+              const sMain = session.answers?.length || 0;
+              const sFollow = session.followUpAnswers?.length || 0;
+              const firstAnswer = (session.answers?.[0]) || (session.followUpAnswers?.[0]) || null;
+              return (
+                <motion.button
+                  key={session.id}
+                  whileHover={{ x: 4 }}
+                  onClick={() => {
+                    setSelectedSession(session);
+                    setSelectedAnswer(firstAnswer);
+                    setShowHistoryModal(false);
+                    setShowImproved(false);
+                    setIsPlaying(false);
+                    setPlayProgress(0);
+                  }}
+                  className={`w-full text-left p-4 rounded-xl transition-all ${
+                    selectedSession?.id === session.id
+                      ? "bg-neon-purple/10 border-2 border-neon-purple"
+                      : "bg-slate-800/50 border-2 border-transparent hover:border-slate-600"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <div className="text-2xl flex-shrink-0">{session.interviewerAvatar}</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <p className="font-bold text-white truncate">{session.jobTitle}</p>
+                          {session.source === "warehouse-practice" ? (
+                            <span className="chip-amber text-xs flex-shrink-0">题库练习</span>
+                          ) : (
+                            <span className="chip-green text-xs flex-shrink-0">岗位闯关</span>
+                          )}
+                        </div>
+                        <p className="text-sm text-slate-400 truncate">
+                          {session.interviewerName} · 主{sMain} + 追问{sFollow}道
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {new Date(session.startTime).toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <p className="text-2xl font-bold text-neon-amber">{session.totalScore}分</p>
+                      {selectedSession?.id === session.id && (
+                        <p className="text-xs text-neon-purple">当前查看</p>
+                      )}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="text-2xl font-bold text-neon-amber">{session.totalScore}分</p>
-                    {selectedSession?.id === session.id && (
-                      <p className="text-xs text-neon-purple">当前查看</p>
-                    )}
-                  </div>
-                </div>
-              </motion.button>
-            ))}
+                </motion.button>
+              );
+            })}
           </div>
         )}
       </Modal>

@@ -61,10 +61,27 @@ export default function Achievements() {
   const totalFavorites = favorites.length + exampleFavorites.length;
   const completedDays = Object.values(dailyTrainings).filter((d) => d.completed).length;
 
-  const unlockedInterviewers = mockInterviewers.map((intv, idx) => ({
-    ...intv,
-    unlocked: sessions.length >= idx,
-  }));
+  const hasFollowUpCompleted = sessions.some((s) => (s.followUpAnswers?.length || 0) > 0);
+  const unlockedInterviewers = mockInterviewers.map((intv) => {
+    let unlocked = intv.unlocked;
+    switch (intv.id) {
+      case "int-1":
+        unlocked = true;
+        break;
+      case "int-2":
+        unlocked = sessions.length >= 3;
+        break;
+      case "int-3":
+        unlocked = sessions.length >= 5;
+        break;
+      case "int-4":
+        unlocked = hasFollowUpCompleted;
+        break;
+      default:
+        break;
+    }
+    return { ...intv, unlocked };
+  });
 
   const stats = [
     { label: "成就解锁", value: `${unlockedCount}/${achievements.length}`, icon: Trophy, color: "text-neon-amber" },
@@ -324,7 +341,7 @@ ${sessions.slice(0, 5).map((s, i) => `
                   {!intv.unlocked && (
                     <p className="text-xs text-slate-500 mt-3 flex items-center justify-center gap-1">
                       <Lock className="w-3 h-3" />
-                      完成 {i} 场练习解锁
+                      {intv.unlockCondition || "继续练习解锁"}
                     </p>
                   )}
                 </NeonCard>
