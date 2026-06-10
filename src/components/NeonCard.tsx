@@ -8,6 +8,7 @@ interface NeonCardProps {
   color?: "amber" | "green" | "pink" | "purple" | "cyan";
   hover?: boolean;
   glow?: boolean;
+  onClick?: () => void;
 }
 
 export default function NeonCard({
@@ -16,6 +17,7 @@ export default function NeonCard({
   color = "amber",
   hover = true,
   glow = true,
+  onClick,
 }: NeonCardProps) {
   const borderClass = {
     amber: "neon-border",
@@ -46,6 +48,7 @@ export default function NeonCard({
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
+      onClick={onClick}
       className={clsx(
         "glass-card rounded-xl p-6 transition-all duration-300",
         borderClass,

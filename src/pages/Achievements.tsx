@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 import {
   Trophy,
   Lock,
@@ -13,32 +14,153 @@ import {
   Users,
   Star,
   Zap,
+  Trash2,
+  AlertCircle,
+  Flame,
+  Target,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import NeonCard from "@/components/NeonCard";
 import NeonButton from "@/components/NeonButton";
 import ProgressBar from "@/components/ProgressBar";
 import Modal from "@/components/Modal";
-import { mockInterviewers } from "@/data/mockData";
-import { useAchievementStore, usePrivacyStore, useHistoryStore, usePlayerStore } from "@/store";
+import { mockInterviewers, mockAchievements } from "@/data/mockData";
+import {
+  useAchievementStore,
+  usePrivacyStore,
+  useHistoryStore,
+  usePlayerStore,
+  useTrainingStore,
+} from "@/store";
 
 export default function Achievements() {
-  const { achievements } = useAchievementStore();
-  const { saveRecordings, saveAnswers, shareStatistics, setSaveRecordings, setSaveAnswers, setShareStatistics } = usePrivacyStore();
-  const { sessions } = useHistoryStore();
-  const { player } = usePlayerStore();
-  const [showSettings, setShowSettings] = useState(false);
+  const navigate = useNavigate();
+  const { achievements, favorites, exampleFavorites } = useAchievementStore();
+  const {
+    saveRecordings,
+    saveAnswers,
+    shareStatistics,
+    setSaveRecordings,
+    setSaveAnswers,
+    setShareStatistics,
+  } = usePrivacyStore();
+  const { sessions, clearHistory } = useHistoryStore();
+  const { player, clearPlayer } = usePlayerStore();
+  const { streak, dailyTrainings, resetStreak } = useTrainingStore();
 
+  const [showSettings, setShowSettings] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+
+  const totalAnswers = sessions.reduce((sum, s) => sum + s.answers.length, 0);
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
   const totalProgress = Math.round(
     achievements.reduce((sum, a) => sum + (a.progress / a.target) * 100, 0) / achievements.length
   );
+  const totalFavorites = favorites.length + exampleFavorites.length;
+  const completedDays = Object.values(dailyTrainings).filter((d) => d.completed).length;
+
+  const unlockedInterviewers = mockInterviewers.map((intv, idx) => ({
+    ...intv,
+    unlocked: sessions.length >= idx,
+  }));
 
   const stats = [
     { label: "成就解锁", value: `${unlockedCount}/${achievements.length}`, icon: Trophy, color: "text-neon-amber" },
-    { label: "练习场次", value: sessions.length || 5, icon: BarChart3, color: "text-neon-green" },
-    { label: "答题总数", value: sessions.length * 5 || 25, icon: FileText, color: "text-neon-cyan" },
-    { label: "面试官解锁", value: `${mockInterviewers.filter((i) => i.unlocked).length}/${mockInterviewers.length}`, icon: Users, color: "text-neon-pink" },
+    { label: "练习场次", value: sessions.length, icon: BarChart3, color: "text-neon-green" },
+    { label: "答题总数", value: totalAnswers, icon: FileText, color: "text-neon-cyan" },
+    { label: "连续打卡", value: `${streak}天`, icon: Flame, color: "text-neon-pink" },
   ];
+
+  const handleExportAllData = () => {
+    const exportData = {
+      exportedAt: new Date().toISOString(),
+      player,
+      sessions,
+      achievements,
+      favorites,
+      exampleFavorites,
+      dailyTrainings,
+      privacySettings: {
+        saveRecordings,
+        saveAnswers,
+        shareStatistics,
+      },
+    };
+
+    const content = JSON.stringify(exportData, null, 2);
+    const blob = new Blob([content], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `interview-trainer-backup-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setShowExportModal(false);
+  };
+
+  const handleGenerateReport = () => {
+    const report = `
+AI面试闯关训练综合报告
+生成时间：${new Date().toLocaleString()}
+
+=== 玩家信息 ===
+昵称：${player?.nickname || "未设置"}
+目标行业：${player?.targetIndustry || "未设置"}
+工作年限：${player?.experienceYears || 0}年
+难度偏好：${player?.difficulty || "未设置"}
+
+=== 训练统计 ===
+完成场次：${sessions.length}场
+累计答题：${totalAnswers}道
+连续打卡：${streak}天
+收藏内容：${totalFavorites}条
+成就解锁：${unlockedCount}/${achievements.length}个
+
+=== 成就进度 ===
+${achievements.map((a) => `
+  [${a.unlocked ? "✓" : " "}] ${a.name} - ${a.progress}/${a.target} (${Math.round((a.progress / a.target) * 100)}%)
+  描述：${a.description}
+`).join("")}
+
+=== 最近场次 ===
+${sessions.slice(0, 5).map((s, i) => `
+  ${i + 1}. ${s.jobTitle} - ${s.totalScore}分
+     面试官：${s.interviewerName}
+     时间：${new Date(s.startTime).toLocaleString()}
+     答题数：${s.answers.length}道
+`).join("")}
+
+=== 隐私设置 ===
+保存录音：${saveRecordings ? "开启" : "关闭"}
+保存文字答案：${saveAnswers ? "开启" : "关闭"}
+匿名统计：${shareStatistics ? "开启" : "关闭"}
+
+报告生成完毕，继续加油！
+    `.trim();
+
+    const blob = new Blob([report], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `training-report-${Date.now()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setShowExportModal(false);
+  };
+
+  const handleClearAllData = () => {
+    if (window.confirm("确定要清除所有本地数据吗？此操作不可恢复！")) {
+      clearHistory();
+      clearPlayer();
+      resetStreak();
+      localStorage.removeItem("achievement-store");
+      localStorage.removeItem("training-store");
+      setShowClearConfirm(false);
+      navigate("/character");
+    }
+  };
 
   return (
     <div className="min-h-screen pt-24 pb-12 px-6">
@@ -54,10 +176,16 @@ export default function Achievements() {
             </h1>
             <p className="text-slate-400">记录每一次成长，解锁专属荣耀</p>
           </div>
-          <NeonButton variant="purple" onClick={() => setShowSettings(true)}>
-            <Settings className="w-4 h-4" />
-            隐私设置
-          </NeonButton>
+          <div className="flex gap-3">
+            <NeonButton variant="cyan" onClick={() => setShowExportModal(true)}>
+              <Download className="w-4 h-4" />
+              导出数据
+            </NeonButton>
+            <NeonButton variant="purple" onClick={() => setShowSettings(true)}>
+              <Settings className="w-4 h-4" />
+              隐私设置
+            </NeonButton>
+          </div>
         </motion.div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-10">
@@ -140,6 +268,12 @@ export default function Achievements() {
                       解锁于 {new Date(achievement.unlockedAt).toLocaleDateString()}
                     </p>
                   )}
+                  {!achievement.unlocked && (
+                    <p className="text-xs text-slate-500 mt-3 flex items-center justify-center gap-1">
+                      <Target className="w-3 h-3" />
+                      还差 {achievement.target - achievement.progress} 步解锁
+                    </p>
+                  )}
                 </NeonCard>
               </motion.div>
             ))}
@@ -152,7 +286,7 @@ export default function Achievements() {
             面试官图鉴
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-            {mockInterviewers.map((intv, i) => (
+            {unlockedInterviewers.map((intv, i) => (
               <motion.div
                 key={intv.id}
                 initial={{ opacity: 0, y: 20 }}
@@ -170,6 +304,11 @@ export default function Achievements() {
                         <Lock className="w-8 h-8 text-slate-400" />
                       </div>
                     )}
+                    {intv.unlocked && (
+                      <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-neon-green rounded-full flex items-center justify-center">
+                        <CheckCircle2 className="w-4 h-4 text-white" />
+                      </div>
+                    )}
                   </div>
                   <h3 className={`font-bold text-lg mb-1 ${intv.unlocked ? "text-white" : "text-slate-500"}`}>
                     {intv.name}
@@ -183,7 +322,10 @@ export default function Achievements() {
                   </span>
                   <p className="text-xs text-slate-400 leading-relaxed">{intv.description}</p>
                   {!intv.unlocked && (
-                    <p className="text-xs text-slate-500 mt-3">完成更多关卡解锁</p>
+                    <p className="text-xs text-slate-500 mt-3 flex items-center justify-center gap-1">
+                      <Lock className="w-3 h-3" />
+                      完成 {i} 场练习解锁
+                    </p>
                   )}
                 </NeonCard>
               </motion.div>
@@ -201,20 +343,24 @@ export default function Achievements() {
               <h3 className="font-bold text-white mb-4">练习数据统计</h3>
               <div className="space-y-4">
                 <div className="flex justify-between items-center py-2 border-b border-slate-700/50">
-                  <span className="text-slate-400">累计练习次数</span>
-                  <span className="font-mono text-neon-green font-bold">{sessions.length || 5} 次</span>
+                  <span className="text-slate-400">累计练习场次</span>
+                  <span className="font-mono text-neon-green font-bold">{sessions.length} 场</span>
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-slate-700/50">
                   <span className="text-slate-400">累计答题数</span>
-                  <span className="font-mono text-neon-green font-bold">{sessions.length * 5 || 25} 道</span>
+                  <span className="font-mono text-neon-green font-bold">{totalAnswers} 道</span>
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-slate-700/50">
-                  <span className="text-slate-400">收藏优秀答案</span>
-                  <span className="font-mono text-neon-green font-bold">3 道</span>
+                  <span className="text-slate-400">收藏内容</span>
+                  <span className="font-mono text-neon-green font-bold">{totalFavorites} 条</span>
+                </div>
+                <div className="flex justify-between items-center py-2 border-b border-slate-700/50">
+                  <span className="text-slate-400">完成训练日</span>
+                  <span className="font-mono text-neon-green font-bold">{completedDays} 天</span>
                 </div>
                 <div className="flex justify-between items-center py-2">
                   <span className="text-slate-400">当前等级</span>
-                  <span className="font-mono text-neon-amber font-bold">Lv.{player?.completedRounds || 3}</span>
+                  <span className="font-mono text-neon-amber font-bold">Lv.{Math.floor(totalAnswers / 10) + 1}</span>
                 </div>
               </div>
             </NeonCard>
@@ -225,17 +371,49 @@ export default function Achievements() {
                 所有数据默认存储在本地浏览器中，你可以随时导出或清除数据。
               </p>
               <div className="space-y-3">
-                <NeonButton fullWidth variant="cyan">
+                <NeonButton fullWidth variant="cyan" onClick={handleExportAllData}>
                   <Download className="w-4 h-4" />
                   导出全部练习数据 (JSON)
                 </NeonButton>
-                <NeonButton fullWidth variant="green">
+                <NeonButton fullWidth variant="green" onClick={handleGenerateReport}>
                   <FileText className="w-4 h-4" />
                   生成综合练习报告
                 </NeonButton>
-                <NeonButton fullWidth variant="pink">
+                <NeonButton
+                  fullWidth
+                  variant="pink"
+                  onClick={() => setShowClearConfirm(true)}
+                >
+                  <Trash2 className="w-4 h-4" />
                   清除所有本地数据
                 </NeonButton>
+              </div>
+
+              <div className="mt-6 p-4 bg-slate-800/50 rounded-xl border border-slate-700/50">
+                <p className="text-sm font-bold text-white mb-2 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-neon-green" />
+                  当前隐私状态
+                </p>
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">保存录音</span>
+                    <span className={saveRecordings ? "text-neon-green" : "text-slate-500"}>
+                      {saveRecordings ? "已开启" : "已关闭"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">保存文字答案</span>
+                    <span className={saveAnswers ? "text-neon-green" : "text-slate-500"}>
+                      {saveAnswers ? "已开启" : "已关闭"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">匿名统计</span>
+                    <span className={shareStatistics ? "text-neon-green" : "text-slate-500"}>
+                      {shareStatistics ? "已开启" : "已关闭"}
+                    </span>
+                  </div>
+                </div>
               </div>
             </NeonCard>
           </div>
@@ -251,19 +429,19 @@ export default function Achievements() {
           {[
             {
               label: "保存录音数据",
-              desc: "在本地保存你的面试录音，用于回放和复盘",
+              desc: "在本地保存你的面试录音，用于回放和复盘。关闭后将不会录制和保存任何音频。",
               value: saveRecordings,
               setter: setSaveRecordings,
             },
             {
               label: "保存文字答案",
-              desc: "在本地保存你的文字作答内容和AI点评",
+              desc: "在本地保存你的文字作答内容和AI点评。关闭后报告中将只保留分数和关键词。",
               value: saveAnswers,
               setter: setSaveAnswers,
             },
             {
               label: "匿名使用统计",
-              desc: "允许发送匿名使用数据帮助我们改进产品（不包含个人信息和答题内容）",
+              desc: "允许发送匿名使用数据帮助我们改进产品（不包含个人信息和答题内容）。",
               value: shareStatistics,
               setter: setShareStatistics,
             },
@@ -296,6 +474,54 @@ export default function Achievements() {
           <NeonButton variant="green" onClick={() => setShowSettings(false)}>
             保存设置
           </NeonButton>
+        </div>
+      </Modal>
+
+      <Modal isOpen={showExportModal} onClose={() => setShowExportModal(false)} title="导出数据">
+        <p className="text-slate-400 text-sm mb-6">
+          选择导出方式，备份你的训练数据以便迁移或存档。
+        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <button
+            onClick={handleExportAllData}
+            className="p-4 rounded-xl border-2 border-slate-700 hover:border-neon-cyan hover:bg-neon-cyan/5 transition-all text-left"
+          >
+            <p className="font-bold text-white mb-1 flex items-center gap-2">
+              <Download className="w-4 h-4 text-neon-cyan" />
+              JSON 备份
+            </p>
+            <p className="text-xs text-slate-400">完整数据备份，可用于恢复</p>
+          </button>
+          <button
+            onClick={handleGenerateReport}
+            className="p-4 rounded-xl border-2 border-slate-700 hover:border-neon-green hover:bg-neon-green/5 transition-all text-left"
+          >
+            <p className="font-bold text-white mb-1 flex items-center gap-2">
+              <FileText className="w-4 h-4 text-neon-green" />
+              综合报告
+            </p>
+            <p className="text-xs text-slate-400">可读的训练统计报告</p>
+          </button>
+        </div>
+      </Modal>
+
+      <Modal isOpen={showClearConfirm} onClose={() => setShowClearConfirm(false)} title="确认清除数据">
+        <div className="text-center py-4">
+          <AlertCircle className="w-16 h-16 text-neon-red mx-auto mb-4" />
+          <h3 className="text-xl font-bold text-white mb-2">确定要清除所有数据吗？</h3>
+          <p className="text-slate-400 mb-6">
+            此操作将删除所有练习记录、成就进度、收藏内容和个人信息，且不可恢复。
+          </p>
+          <div className="flex justify-center gap-3">
+            <NeonButton variant="purple" onClick={() => setShowClearConfirm(false)}>
+              <XCircle className="w-4 h-4" />
+              取消
+            </NeonButton>
+            <NeonButton variant="pink" onClick={handleClearAllData}>
+              <Trash2 className="w-4 h-4" />
+              确认清除
+            </NeonButton>
+          </div>
         </div>
       </Modal>
     </div>

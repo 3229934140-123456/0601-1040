@@ -148,6 +148,7 @@ export default function JobSelect() {
                       !job.unlocked ? "opacity-60" : ""
                     }`}
                     hover={job.unlocked}
+                    onClick={() => job.unlocked && handleSelectJob(job.id)}
                   >
                     {!job.unlocked && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/40 rounded-xl z-10">

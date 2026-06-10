@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { Player, GameState, Answer, Achievement, Session } from "@/types";
+import { Player, GameState, Answer, Achievement, Session, TrainingStore, DailyTraining } from "@/types";
 import { mockAchievements } from "@/data/mockData";
 
 interface PlayerStore {
@@ -26,9 +26,12 @@ interface GameStore extends GameState {
 interface AchievementStore {
   achievements: Achievement[];
   favorites: Answer[];
+  exampleFavorites: string[];
   unlockAchievement: (id: string) => void;
   toggleFavorite: (answer: Answer) => void;
+  toggleExampleFavorite: (exampleId: string) => void;
   updateAchievementProgress: (id: string, progress: number) => void;
+  incrementAchievementProgress: (id: string, increment?: number) => void;
 }
 
 interface PrivacyStore {
@@ -43,6 +46,7 @@ interface PrivacyStore {
 interface HistoryStore {
   sessions: Session[];
   addSession: (session: Session) => void;
+  updateSession: (sessionId: string, patch: Partial<Session>) => void;
   clearHistory: () => void;
 }
 
@@ -98,6 +102,7 @@ export const useAchievementStore = create<AchievementStore>()(
     (set) => ({
       achievements: mockAchievements,
       favorites: [],
+      exampleFavorites: [],
       unlockAchievement: (id) =>
         set((state) => ({
           achievements: state.achievements.map((a) =>
@@ -109,18 +114,42 @@ export const useAchievementStore = create<AchievementStore>()(
           const exists = state.favorites.find((f) => f.id === answer.id);
           if (exists) {
             return {
-              favorites: state.favorites.map((f) =>
-                f.id === answer.id ? { ...f, isFavorite: !f.isFavorite } : f
-              ),
+              favorites: state.favorites.filter((f) => f.id !== answer.id),
             };
           }
           return { favorites: [...state.favorites, { ...answer, isFavorite: true }] };
+        }),
+      toggleExampleFavorite: (exampleId) =>
+        set((state) => {
+          const exists = state.exampleFavorites.includes(exampleId);
+          if (exists) {
+            return {
+              exampleFavorites: state.exampleFavorites.filter((id) => id !== exampleId),
+            };
+          }
+          return { exampleFavorites: [...state.exampleFavorites, exampleId] };
         }),
       updateAchievementProgress: (id, progress) =>
         set((state) => ({
           achievements: state.achievements.map((a) => {
             if (a.id !== id) return a;
             const newProgress = Math.min(progress, a.target);
+            return {
+              ...a,
+              progress: newProgress,
+              unlocked: newProgress >= a.target ? true : a.unlocked,
+              unlockedAt:
+                newProgress >= a.target && !a.unlocked
+                  ? new Date().toISOString()
+                  : a.unlockedAt,
+            };
+          }),
+        })),
+      incrementAchievementProgress: (id, increment = 1) =>
+        set((state) => ({
+          achievements: state.achievements.map((a) => {
+            if (a.id !== id) return a;
+            const newProgress = Math.min(a.progress + increment, a.target);
             return {
               ...a,
               progress: newProgress,
@@ -157,8 +186,66 @@ export const useHistoryStore = create<HistoryStore>()(
       sessions: [],
       addSession: (session) =>
         set((state) => ({ sessions: [session, ...state.sessions] })),
+      updateSession: (sessionId, patch) =>
+        set((state) => ({
+          sessions: state.sessions.map((s) =>
+            s.id === sessionId ? { ...s, ...patch } : s
+          ),
+        })),
       clearHistory: () => set({ sessions: [] }),
     }),
     { name: "history-store" }
+  )
+);
+
+export const useTrainingStore = create<TrainingStore>()(
+  persist(
+    (set, get) => ({
+      dailyTrainings: {},
+      streak: 0,
+      lastActiveDate: null,
+
+      updateDailyTraining: (date, patch) =>
+        set((state) => {
+          const existing = state.dailyTrainings[date] || {
+            date,
+            completed: false,
+            questionsCount: 0,
+            targetCount: 3,
+          };
+          const updated = { ...existing, ...patch };
+          if (updated.questionsCount >= updated.targetCount) {
+            updated.completed = true;
+          }
+          return {
+            dailyTrainings: {
+              ...state.dailyTrainings,
+              [date]: updated,
+            },
+          };
+        }),
+
+      incrementStreak: () =>
+        set((state) => ({
+          streak: state.streak + 1,
+          lastActiveDate: new Date().toISOString().split("T")[0],
+        })),
+
+      resetStreak: () => set({ streak: 0 }),
+
+      getTodayTraining: () => {
+        const today = new Date().toISOString().split("T")[0];
+        const state = get();
+        return (
+          state.dailyTrainings[today] || {
+            date: today,
+            completed: false,
+            questionsCount: 0,
+            targetCount: 3,
+          }
+        );
+      },
+    }),
+    { name: "training-store" }
   )
 );

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate, useParams } from "react-router-dom";
 import { Mic, MicOff, Lightbulb, Play, SkipForward, Volume2, Clock, AlertCircle } from "lucide-react";
@@ -9,37 +9,59 @@ import AudioWaveform from "@/components/AudioWaveform";
 import KeywordTags from "@/components/KeywordTags";
 import QuestionTypeBadge from "@/components/QuestionTypeBadge";
 import { mockQuestions, mockInterviewers, mockJobs } from "@/data/mockData";
-import { useGameStore, usePlayerStore } from "@/store";
+import { useGameStore, usePlayerStore, useHistoryStore, usePrivacyStore, useAchievementStore, useTrainingStore } from "@/store";
 import { useCountdown, useAudioRecorder } from "@/hooks";
-import { generateId, generateAiFeedback, detectKeywords, shuffleArray } from "@/utils";
-import type { Answer, Question } from "@/types";
+import { generateId, generateAiFeedback, generateImprovedAnswer, detectKeywords, shuffleArray, calculateScore } from "@/utils";
+import type { Answer, Session } from "@/types";
 
 export default function Interview() {
   const navigate = useNavigate();
   const { jobId = "job-1" } = useParams();
-  const { currentJob, setCurrentJob, setCurrentAnswers, addAnswer, setCurrentQuestion, phase, setPhase, questionIndex, setQuestionIndex } = useGameStore();
+  const {
+    currentJob,
+    setCurrentJob,
+    setCurrentAnswers,
+    addAnswer,
+    setCurrentQuestion,
+    phase,
+    setPhase,
+    questionIndex,
+    setQuestionIndex,
+    setCurrentSession,
+  } = useGameStore();
   const { player } = usePlayerStore();
+  const { addSession } = useHistoryStore();
+  const { saveRecordings, saveAnswers } = usePrivacyStore();
+  const { incrementAchievementProgress } = useAchievementStore();
+  const { updateDailyTraining, getTodayTraining, incrementStreak, lastActiveDate } = useTrainingStore();
+
+  const sessionIdRef = useRef(generateId("sess"));
+  const scoreHistoryRef = useRef<{ round: number; score: number }[]>([]);
 
   const job = currentJob || mockJobs.find((j) => j.id === jobId) || mockJobs[0];
-  const jobQuestions = mockQuestions.filter((q) => q.jobId === job?.id || q.jobId === "job-1").slice(0, 5);
-  const questions = shuffleArray(jobQuestions);
+  const jobQuestions = mockQuestions.filter((q) => q.jobId === job?.id).slice(0, 5);
+  const questions = jobQuestions.length > 0 ? shuffleArray(jobQuestions) : shuffleArray(mockQuestions.slice(0, 5));
 
-  const [currentQ, setCurrentQ] = useState<Question>(questions[0]);
+  const [currentQ, setCurrentQ] = useState<typeof questions[0]>(questions[0]);
   const [hitKeywords, setHitKeywords] = useState<string[]>([]);
   const [userAnswer, setUserAnswer] = useState("");
   const [showStarGuide, setShowStarGuide] = useState(false);
   const [speechTip, setSpeechTip] = useState<string | null>(null);
+  const [showPermissionError, setShowPermissionError] = useState(false);
 
   const { timeRemaining, isRunning, isFinished, isUrgent, start, reset } = useCountdown(
     currentQ?.timeLimit || 90,
     false
   );
-  const { isRecording, audioData, duration, speechRate, startRecording, stopRecording, toggleRecording } =
+
+  const {
+    isRecording, isPaused, audioData, duration, speechRate, audioBlob, permissionError, startRecording, stopRecording, toggleRecording } =
     useAudioRecorder();
 
   useEffect(() => {
     if (!currentJob) setCurrentJob(job);
     setCurrentQ(questions[questionIndex] || questions[0]);
+    setCurrentQuestion(questions[questionIndex] || questions[0]);
   }, [questionIndex]);
 
   useEffect(() => {
@@ -52,13 +74,19 @@ export default function Interview() {
   }, [currentQ]);
 
   useEffect(() => {
+    if (permissionError) {
+      setShowPermissionError(true);
+    }
+  }, [permissionError]);
+
+  useEffect(() => {
     if (isRecording && duration > 0) {
       if (speechRate > 200) {
         setSpeechTip("语速偏快，建议放慢节奏，让表达更清晰");
       } else if (speechRate < 80) {
-        setSpeechTip("语速偏慢，可以适当加快，保持表达流畅");
+          setSpeechTip("语速偏慢，可以适当加快，保持表达流畅");
       } else {
-        setSpeechTip(null);
+          setSpeechTip(null);
       }
 
       const keywords = detectKeywords(userAnswer, currentQ?.keywords || []);
@@ -78,14 +106,19 @@ export default function Interview() {
     }
   }, [phase]);
 
-  const handleStartAnswer = () => {
-    setPhase("answering");
-    startRecording();
-    start();
+  const interviewer = mockInterviewers.find((i) => i.id === job?.interviewerId) || mockInterviewers[0];
+
+  const handleStartAnswer = async () => {
+    setShowPermissionError(false);
+    const success = await startRecording();
+    if (success) {
+      setPhase("answering");
+      start();
+    }
   };
 
-  const handleSubmitAnswer = () => {
-    stopRecording();
+  const handleSubmitAnswer = async () => {
+    const recordedBlob = await stopRecording();
     if (!currentQ) return;
 
     const finalKeywords = detectKeywords(
@@ -96,15 +129,28 @@ export default function Interview() {
     const logicScore = 60 + Math.floor(Math.random() * 35);
     const expressionScore = 60 + Math.floor(Math.random() * 35);
     const contentScore = 60 + Math.floor((finalKeywords.length / Math.max(currentQ.keywords.length, 1)) * 40);
+    const totalScore = Math.round((logicScore + expressionScore + expressionScore + contentScore) / 3);
+
+    scoreHistoryRef.current.push({
+      round: questionIndex + 1,
+      score: totalScore,
+    });
+
+    const answerContent = saveAnswers
+      ? userAnswer ||
+        "在之前的项目中，我遇到过类似的挑战。当时我们团队面临一个性能瓶颈问题，我负责牵头分析和优化。通过深入分析代码，我发现了主要问题所在，然后设计了一套优化方案，包括使用缓存机制和异步处理。最终成功将响应时间降低了60%，用户体验得到了显著提升。"
+      : "";
+
+    const improvedAnswer = saveAnswers
+      ? generateImprovedAnswer(currentQ.content, answerContent)
+      : undefined;
 
     const answer: Answer = {
       id: generateId("ans"),
-      sessionId: generateId("sess"),
+      sessionId: sessionIdRef.current,
       questionId: currentQ.id,
       questionContent: currentQ.content,
-      content:
-        userAnswer ||
-        "在之前的项目中，我遇到过类似的挑战。当时我们团队面临一个性能瓶颈问题，我负责牵头分析和优化。通过深入分析代码，我发现了主要问题所在，然后设计了一套优化方案，包括使用缓存机制和异步处理。最终成功将响应时间降低了60%，用户体验得到了显著提升。",
+      content: answerContent,
       duration,
       hitKeywords: finalKeywords.length > 0 ? finalKeywords : ["问题分析", "方案设计", "团队协作"],
       logicScore,
@@ -116,13 +162,35 @@ export default function Interview() {
         finalKeywords.length > 0 ? finalKeywords : ["问题分析", "方案设计"]
       ),
       isFavorite: false,
-      audioData,
+      audioData: [...audioData],
+      audioBlob: saveRecordings && recordedBlob ? recordedBlob : undefined,
+      improvedAnswer,
       createdAt: new Date().toISOString(),
     };
 
     addAnswer(answer);
     setHitKeywords(answer.hitKeywords);
     setPhase("review");
+
+    const today = new Date().toISOString().split("T")[0];
+    const todayTraining = getTodayTraining();
+    const newCount = (todayTraining?.questionsCount || 0) + 1;
+    
+    updateDailyTraining(today, {
+      questionsCount: newCount,
+    });
+
+    if (newCount >= 3 && !todayTraining?.completed) {
+      const yesterday = new Date(Date.now() - 86400000).toISOString().split("T")[0];
+      if (lastActiveDate === yesterday || lastActiveDate === today) {
+        incrementStreak();
+      } else {
+        incrementStreak();
+      }
+    }
+
+    incrementAchievementProgress("ach-1");
+    incrementAchievementProgress("ach-6");
   };
 
   const handleNextQuestion = () => {
@@ -130,11 +198,40 @@ export default function Interview() {
       setQuestionIndex(questionIndex + 1);
       setPhase("thinking");
     } else {
+      const { currentAnswers } = useGameStore.getState();
+      const totalScore = currentAnswers.length > 0
+        ? Math.round(currentAnswers.reduce((sum, a) => sum + calculateScore(a), 0) / currentAnswers.length)
+        : 0;
+
+      const session: Session = {
+        id: sessionIdRef.current,
+        playerId: player?.id || "player-1",
+        jobId: job.id,
+        jobTitle: job.title,
+        interviewerName: interviewer.name,
+        interviewerAvatar: interviewer.avatar,
+        startTime: new Date(Date.now() - duration * 1000 * questions.length).toISOString(),
+        endTime: new Date().toISOString(),
+        totalScore,
+        answers: currentAnswers,
+        scoreHistory: scoreHistoryRef.current,
+      };
+
+      addSession(session);
+      setCurrentSession(session);
+      setCurrentAnswers([]);
+      setQuestionIndex(0);
+      setPhase("idle");
+
+      incrementAchievementProgress("ach-2");
+      incrementAchievementProgress("ach-3");
+      if (totalScore >= 80) {
+        incrementAchievementProgress("ach-4");
+      }
+
       navigate("/followup");
     }
   };
-
-  const interviewer = mockInterviewers.find((i) => i.id === job?.interviewerId) || mockInterviewers[0];
 
   if (!currentQ) return null;
 
@@ -158,6 +255,28 @@ export default function Interview() {
             </div>
           </div>
         </div>
+
+        {showPermissionError && permissionError && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-6 glass-card neon-border-red rounded-xl p-4 border border-neon-red/50"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-neon-red flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-neon-red font-bold mb-1">麦克风权限问题</p>
+                <p className="text-sm text-slate-400">{permissionError}</p>
+                <button
+                  onClick={() => setShowPermissionError(false)}
+                  className="mt-2 text-sm text-neon-amber hover:underline"
+                >
+                  我知道了
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
@@ -282,6 +401,12 @@ export default function Interview() {
                       </span>
                     )}
                   </div>
+
+                  {isPaused && (
+                    <div className="text-neon-amber text-sm mb-4">
+                      ⏸ 录音已暂停
+                    </div>
+                  )}
 
                   {speechTip && (
                     <motion.div

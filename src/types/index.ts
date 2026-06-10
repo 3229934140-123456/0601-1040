@@ -63,6 +63,7 @@ export interface Answer {
   aiFeedback: string;
   isFavorite: boolean;
   audioData?: number[];
+  audioBlob?: string;
   improvedAnswer?: string;
   createdAt: string;
 }
@@ -71,10 +72,14 @@ export interface Session {
   id: string;
   playerId: string;
   jobId: string;
+  jobTitle: string;
+  interviewerName: string;
+  interviewerAvatar: string;
   startTime: string;
   endTime?: string;
   totalScore: number;
   answers: Answer[];
+  scoreHistory: { round: number; score: number }[];
 }
 
 export interface Achievement {
@@ -89,11 +94,20 @@ export interface Achievement {
 }
 
 export interface DailyTraining {
-  id: string;
   date: string;
   completed: boolean;
   questionsCount: number;
   targetCount: number;
+}
+
+export interface TrainingStore {
+  dailyTrainings: Record<string, DailyTraining>;
+  streak: number;
+  lastActiveDate: string | null;
+  updateDailyTraining: (date: string, patch: Partial<DailyTraining>) => void;
+  incrementStreak: () => void;
+  resetStreak: () => void;
+  getTodayTraining: () => DailyTraining | null;
 }
 
 export interface GameState {
